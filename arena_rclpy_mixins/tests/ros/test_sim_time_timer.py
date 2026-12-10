@@ -44,7 +44,9 @@ def test_sim_clock_timer_beats_once_per_period_on_its_grid_through_lockstep_gate
         with beat:
             beats.append(node.get_clock().now().nanoseconds)
             held.append(node.sim_time.to_nanoseconds())
-            calls.append(beats[-1] + (timer.time_until_next_call() or 0))
+            # the timer runs on sim_time (the node's /clock listener); the node clock is rclpy's own /clock subscription and may
+            # not have taken the message that fired the timer yet, so the next call is read on sim_time alone
+            calls.append(held[-1] + (timer.time_until_next_call() or 0))
             beat.notify_all()
 
     timer = node.create_timer(PERIOD_NS * 1e-9, _beat)
