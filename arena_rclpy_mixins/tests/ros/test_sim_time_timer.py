@@ -37,16 +37,17 @@ def test_sim_clock_timer_beats_once_per_period_on_its_grid_through_lockstep_gate
     load = driver.create_publisher(String, f"/sim_timer_load_{kind}", 100)
     beats: list[int] = []
     calls: list[int] = []
-    held: list[int] = []
+    clocks: list[int] = []
     beat = threading.Condition()
 
     def _beat() -> None:
         with beat:
-            beats.append(node.get_clock().now().nanoseconds)
-            held.append(node.sim_time.to_nanoseconds())
-            # the timer runs on sim_time (the node's /clock listener); the node clock is rclpy's own /clock subscription and may
-            # not have taken the message that fired the timer yet, so the next call is read on sim_time alone
-            calls.append(held[-1] + (timer.time_until_next_call() or 0))
+            # a beat reads the time that fired it on sim_time, the node's /clock listener. The node clock is rclpy's own /clock
+            # subscription and may not have taken that message yet: a beat stamped with it lands before the mark, so the gate
+            # below stops the clock short of the next mark and waits for a beat that never comes
+            beats.append(node.sim_time.to_nanoseconds())
+            clocks.append(node.get_clock().now().nanoseconds)
+            calls.append(beats[-1] + (timer.time_until_next_call() or 0))
             beat.notify_all()
 
     timer = node.create_timer(PERIOD_NS * 1e-9, _beat)
@@ -82,7 +83,7 @@ def test_sim_clock_timer_beats_once_per_period_on_its_grid_through_lockstep_gate
                 covered = beat.wait_for(lambda now=now: bool(beats) and beats[-1] > now - GATE_NS, timeout=5.0)
             assert covered, f"gate {gate} at {now * 1e-9:.2f} s never covered, last beat at {beats[-1] * 1e-9 if beats else None} s"
         assert len(beats) == len(set(beats)), "a beat repeated its clock time"
-        assert [(now, sim) for now, sim in zip(beats, held, strict=True) if sim < now] == [], "sim_time fell behind the clock that fired the timer"
+        assert [(now, sim) for sim, now in zip(beats, clocks, strict=True) if sim < now] == [], "sim_time fell behind the node clock"
         assert {call % PERIOD_NS for call in calls} == {calls[0] % PERIOD_NS}, "the timer left its period grid"
     finally:
         stop.set()
